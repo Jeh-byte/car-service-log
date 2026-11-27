@@ -1,0 +1,6 @@
+{
+  "appId": "io.github.jehbyte.carservicelog",
+  "appName": "Car Service Log",
+  "webDir": "www",
+  "loggingBehavior": "production"
+}

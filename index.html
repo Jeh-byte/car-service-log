@@ -196,10 +196,33 @@ textarea{min-height:84px;resize:vertical}
     render();
   }
 
+  // ---------- Android app (Capacitor) ----------
+  const NATIVE = !!(window.Capacitor?.isNativePlatform?.());
+  const CapApp = NATIVE ? window.Capacitor.registerPlugin("App") : null;
+  const Files = NATIVE ? window.Capacitor.registerPlugin("Filesystem") : null;
+  const Sharer = NATIVE ? window.Capacitor.registerPlugin("Share") : null;
+  // Back button: close whatever is open first, leave the app last.
+  CapApp?.addListener("backButton", () => {
+    if (!$("importConfirm").hidden) { $("importNo").click(); return; }
+    if (state.confirm) { state.confirm = null; render(); return; }
+    if (state.serviceForm) { state.serviceForm = null; render(); return; }
+    if (!$("carForm").hidden) { $("carForm").hidden = true; return; }
+    CapApp.exitApp();
+  });
+  // Refresh "days left" when the app comes back to the front.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { readServiceForm(); render(); } });
+
   // ---------- backup / restore ----------
   $("exportBtn").onclick = async () => {
     const json = JSON.stringify({app:"car-service-log", version:1, exported:new Date().toISOString(), cars:state.cars, services:state.services}, null, 2);
     const name = `car-service-log-${today()}.json`;
+    if (Files && Sharer) {
+      try {
+        const r = await Files.writeFile({ path: name, data: json, directory: "CACHE", encoding: "utf8" });
+        await Sharer.share({ title: name, files: [r.uri], dialogTitle: "Save or send your backup" });
+      } catch { /* backed out of the share sheet */ }
+      return;
+    }
     const file = new File([json], name, {type:"application/json"});
     try {
       if (navigator.canShare?.({files:[file]})) { await navigator.share({files:[file], title:"Car Service Log backup"}); return; }
