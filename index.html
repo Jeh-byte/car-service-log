@@ -73,10 +73,15 @@ textarea{min-height:84px;resize:vertical}
 @media (max-width:380px){.grid2{grid-template-columns:1fr}}
 .quick{display:flex;gap:6px;flex-wrap:wrap}
 .quick button{min-height:36px;padding:5px 10px;font-size:14px}
-.checks{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);border-radius:10px;padding:4px 12px}
-.checks label{display:flex;align-items:center;gap:12px;min-height:44px;font-weight:500}
-.checks label+label{border-top:1px solid var(--line)}
-.checks input{width:22px;height:22px;accent-color:var(--accent)}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;border:1px solid var(--line);border-radius:10px;padding:4px 12px}
+@media (max-width:360px){.checks{grid-template-columns:1fr}}
+.checks label{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500;border-bottom:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.checks input{flex:0 0 auto;width:22px;height:22px;accent-color:var(--accent)}
+.checks .sub{grid-column:1/-1;padding-top:10px}
+.details summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+.details .kv{margin:8px 0 0}
+.details .hint{color:var(--muted);font-size:14px;margin:8px 0 0}
+.formsub{border-top:1px solid var(--line);padding-top:12px}
 .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .hist{display:flex;flex-direction:column;gap:10px}
 .entry{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
@@ -112,6 +117,18 @@ textarea{min-height:84px;resize:vertical}
       <div class="field"><label class="label" for="carRego">Rego (optional)</label><input id="carRego" type="text" placeholder="ABC123"></div>
       <div class="field"><label class="label" for="carOdo">Current odometer (km)</label><input id="carOdo" type="number" inputmode="numeric" min="0"></div>
     </div>
+    <div class="label formsub">Car details (all optional)</div>
+    <div class="field"><label class="label" for="carVin">VIN</label><input id="carVin" type="text" autocapitalize="characters" placeholder="17 characters"></div>
+    <div class="grid2">
+      <div class="field"><label class="label" for="carOilType">Engine oil</label><input id="carOilType" type="text" placeholder="e.g. 5W-30 synthetic"></div>
+      <div class="field"><label class="label" for="carOilQty">Oil capacity (L)</label><input id="carOilQty" type="number" inputmode="decimal" step="0.1" min="0"></div>
+    </div>
+    <div class="field"><label class="label" for="carTyreSize">Tyre size</label><input id="carTyreSize" type="text" placeholder="e.g. 265/65R17"></div>
+    <div class="grid2">
+      <div class="field"><label class="label" for="carTyreFront">Tyre pressure front (psi)</label><input id="carTyreFront" type="number" inputmode="numeric" min="0"></div>
+      <div class="field"><label class="label" for="carTyreRear">Tyre pressure rear (psi)</label><input id="carTyreRear" type="number" inputmode="numeric" min="0"></div>
+    </div>
+    <div class="field"><label class="label" for="carParts">Part numbers &amp; notes</label><textarea id="carParts" placeholder="Oil filter Z411, air filter A1541, plugs…"></textarea></div>
     <div class="actions">
       <button id="carCancel" class="ghost">Cancel</button>
       <button id="carSave" class="primary">Save car</button>
@@ -144,7 +161,22 @@ textarea{min-height:84px;resize:vertical}
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
   const numOrNull = v => v === "" || v == null ? null : Math.max(0, Math.round(Number(v)));
 
-  const state = { cars: {}, services: {}, selected: null, editingCar: null, serviceForm: null, confirm: null };
+  // Service items. oil/air/fuel are the original filter keys; keep them for old records.
+  const ITEMS = [
+    ["oilChange","Oil change"], ["oil","Oil filter"], ["air","Air filter"], ["fuel","Fuel filter"],
+    ["cabin","Cabin filter"], ["plugs","Spark plugs"], ["brake","Brake fluid"], ["coolant","Coolant"],
+    ["rotation","Tyre rotation"], ["alignment","Wheel alignment"]
+  ];
+  const ALWAYS_SHOW = ["oil","air","fuel"]; // filters show ✓ or ✗ on every record
+  // Car detail fields: [key, label, input id, kind]
+  const DETAILS = [
+    ["vin","VIN","carVin","text"], ["oilType","Engine oil","carOilType","text"], ["oilQty","Oil capacity","carOilQty","num"],
+    ["tyreSize","Tyre size","carTyreSize","text"], ["tyreFront","Tyres front","carTyreFront","num"], ["tyreRear","Tyres rear","carTyreRear","num"],
+    ["parts","Parts & notes","carParts","text"]
+  ];
+  const detailText = (k,v) => k === "oilQty" ? v + " L" : (k === "tyreFront" || k === "tyreRear") ? v + " psi" : v;
+
+  const state = { cars: {}, services: {}, selected: null, editingCar: null, serviceForm: null, confirm: null, detailsOpen: false };
   try { state.selected = localStorage.getItem("csl-selected"); } catch {}
 
   // ---------- storage: on this device ----------
@@ -242,6 +274,7 @@ textarea{min-height:84px;resize:vertical}
         <div><h2>${esc(car.name)}</h2>${car.rego ? `<span class="rego">${esc(car.rego.toUpperCase())}</span>` : ""}</div>
         <button class="ghost" data-act="edit-car">Edit car</button>
       </div>
+      ${carDetailsHtml(car)}
       <div class="sticker">
         <div><div class="label">Next service due</div>
           <div class="big num">${st.last && st.last.dueKm != null ? fmtKm(st.last.dueKm) + "<small>km</small>" : "—"}</div>
@@ -265,14 +298,32 @@ textarea{min-height:84px;resize:vertical}
         <div class="row"><span class="date num">${esc(fmtDate(s.date))}</span>
           <span><button class="ghost" data-act="edit-service" data-id="${esc(s.id)}">Edit</button><button class="ghost" data-act="ask-del-service" data-id="${esc(s.id)}">Delete</button></span></div>
         <dl class="kv num"><dt>Done at</dt><dd>${fmtKm(s.km)} km</dd><dt>Next due</dt><dd>${s.dueKm!=null ? fmtKm(s.dueKm)+" km" : "—"}${s.dueDate ? " or "+esc(fmtDate(s.dueDate)) : ""}</dd></dl>
-        <div class="tags">${tag("Oil filter",s.oil)}${tag("Air filter",s.air)}${tag("Fuel filter",s.fuel)}</div>
+        <div class="tags">${tagsHtml(s)}</div>
         ${s.notes ? `<div class="note">${esc(s.notes)}</div>` : ""}
         ${state.confirm === "svc:"+s.id ? `<div class="confirm">Delete this service record?<button class="danger" data-act="del-service" data-id="${esc(s.id)}">Delete</button><button class="ghost" data-act="cancel-confirm">Keep</button></div>` : ""}
       </article>`).join("");
     html += `</section></div>`;
     main.innerHTML = html;
   }
-  const tag = (name,on) => `<span class="tag ${on?"on":""}">${on?"✓ ":"✗ "}${name}</span>`;
+  const tag = (name,on) => `<span class="tag ${on?"on":""}">${on?"✓ ":"✗ "}${esc(name)}</span>`;
+  function tagsHtml(s){
+    return ITEMS.filter(([k]) => s[k] || ALWAYS_SHOW.includes(k)).map(([k,l]) => tag(l, s[k])).join("")
+      + (Array.isArray(s.extra) ? s.extra : []).map(x => tag(x, true)).join("");
+  }
+  function carDetailsHtml(car){
+    const rows = DETAILS.filter(([k]) => car[k] != null && car[k] !== "");
+    const body = rows.length
+      ? `<dl class="kv num">${rows.map(([k,l]) => `<dt>${esc(l)}</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(detailText(k, car[k]))}</dd>`).join("")}</dl>`
+      : `<p class="hint">Add the VIN, oil type, tyre sizes and part numbers with Edit car.</p>`;
+    return `<details class="details" id="carDetails" ${state.detailsOpen ? "open" : ""}><summary>Car details</summary>${body}</details>`;
+  }
+  // custom items used before on this car, so they show up as tick boxes next time
+  function customOptions(carId, current){
+    const set = new Set();
+    servicesFor(carId).forEach(s => (s.extra || []).forEach(x => set.add(x)));
+    (current || []).forEach(x => set.add(x));
+    return [...set].sort((a,b) => a.localeCompare(b));
+  }
 
   function serviceFormHtml(f){
     return `<section class="panel" id="svcForm">
@@ -285,10 +336,11 @@ textarea{min-height:84px;resize:vertical}
       <div class="quick"><span class="label" style="align-self:center">Interval</span>
         <button data-act="interval" data-km="5000">+5,000</button><button data-act="interval" data-km="10000">+10,000</button><button data-act="interval" data-km="15000">+15,000</button></div>
       <div class="field"><label class="label" for="sDueDate">Next due date (optional)</label><input id="sDueDate" type="date" value="${esc(f.dueDate||"")}"></div>
+      <div class="label">What was done</div>
       <div class="checks">
-        <label><input id="sOil" type="checkbox" ${f.oil?"checked":""}> Oil filter changed</label>
-        <label><input id="sAir" type="checkbox" ${f.air?"checked":""}> Air filter changed</label>
-        <label><input id="sFuel" type="checkbox" ${f.fuel?"checked":""}> Fuel filter changed</label>
+        ${ITEMS.map(([k,l]) => `<label><input type="checkbox" data-item="${k}" ${f[k]?"checked":""}> ${esc(l)}</label>`).join("")}
+        ${customOptions(state.selected, f.extra).map(x => `<label><input type="checkbox" data-extra="${esc(x)}" ${(f.extra||[]).includes(x)?"checked":""}> ${esc(x)}</label>`).join("")}
+        <div class="field sub"><label class="label" for="sNewExtra">Other items (comma between each)</label><input id="sNewExtra" type="text" placeholder="e.g. Diff oil, Gearbox oil" value="${esc(f.newExtra||"")}"></div>
       </div>
       <div class="field"><label class="label" for="sNotes">Notes</label><textarea id="sNotes" placeholder="Workshop, parts used, cost, things to watch">${esc(f.notes||"")}</textarea></div>
       <div class="actions"><button class="ghost" data-act="cancel-service">Cancel</button><button class="primary" data-act="save-service">Save service</button></div>
@@ -299,13 +351,16 @@ textarea{min-height:84px;resize:vertical}
   function readServiceForm(){
     const f = state.serviceForm; if (!f || !$("sDate")) return;
     f.date = $("sDate").value; f.km = $("sKm").value; f.dueKm = $("sDue").value; f.dueDate = $("sDueDate").value;
-    f.oil = $("sOil").checked; f.air = $("sAir").checked; f.fuel = $("sFuel").checked; f.notes = $("sNotes").value;
+    document.querySelectorAll("#svcForm [data-item]").forEach(c => { f[c.dataset.item] = c.checked; });
+    f.extra = [...document.querySelectorAll("#svcForm [data-extra]")].filter(c => c.checked).map(c => c.dataset.extra);
+    f.newExtra = $("sNewExtra").value; f.notes = $("sNotes").value;
   }
   function openCarForm(id){
     state.editingCar = id || null;
     const c = id ? state.cars[id] : {};
     $("carFormTitle").textContent = id ? "Edit car" : "Add a car";
     $("carName").value = c.name || ""; $("carRego").value = c.rego || ""; $("carOdo").value = c.odo ?? "";
+    DETAILS.forEach(([k,,id]) => { $(id).value = c[k] ?? ""; });
     $("carForm").hidden = false; $("carName").focus();
     let delBtn = $("carDelete");
     if (id && !delBtn) { delBtn = document.createElement("button"); delBtn.id = "carDelete"; delBtn.className = "danger"; delBtn.textContent = "Delete car"; $("carCancel").before(delBtn); }
@@ -318,7 +373,12 @@ textarea{min-height:84px;resize:vertical}
     if (!name) { toast("Give the car a name first."); $("carName").focus(); return; }
     const id = state.editingCar || uid();
     const prev = state.cars[id] || {createdAt: Date.now()};
-    put("cars", id, {...prev, name, rego: $("carRego").value.trim(), odo: numOrNull($("carOdo").value)});
+    const details = {};
+    DETAILS.forEach(([k,,id,kind]) => {
+      const v = $(id).value.trim();
+      details[k] = v === "" ? null : kind === "num" ? Math.max(0, Number(v)) : (k === "vin" ? v.toUpperCase() : v);
+    });
+    put("cars", id, {...prev, ...details, name, rego: $("carRego").value.trim(), odo: numOrNull($("carOdo").value)});
     state.selected = id; remember(); $("carForm").hidden = true; toast(state.editingCar ? "Car updated" : "Car added");
   };
   document.addEventListener("click", e => {
@@ -341,7 +401,7 @@ textarea{min-height:84px;resize:vertical}
     }
     else if (act === "new-service") {
       const st = status({id:state.selected,...car});
-      state.serviceForm = {date: today(), km: car.odo ?? st.odo ?? "", dueKm: "", dueDate: "", oil: true, air: false, fuel: false, notes: ""};
+      state.serviceForm = {date: today(), km: car.odo ?? st.odo ?? "", dueKm: "", dueDate: "", oilChange: true, oil: true, extra: [], newExtra: "", notes: ""};
       render(); $("svcForm")?.scrollIntoView({block:"start"}); $("sKm")?.focus();
     }
     else if (act === "interval") {
@@ -354,8 +414,11 @@ textarea{min-height:84px;resize:vertical}
       readServiceForm(); const f = state.serviceForm;
       if (!f.date) { toast("Add the date it was serviced."); return; }
       if (f.km === "") { toast("Add the km it was serviced at."); return; }
+      const extra = [...(f.extra || [])];
+      (f.newExtra || "").split(",").map(x => x.trim()).filter(Boolean).forEach(x => { if (!extra.some(e => e.toLowerCase() === x.toLowerCase())) extra.push(x); });
       const data = {carId: state.selected, date: f.date, km: numOrNull(f.km), dueKm: numOrNull(f.dueKm), dueDate: f.dueDate || null,
-        oil: !!f.oil, air: !!f.air, fuel: !!f.fuel, notes: f.notes.trim(), createdAt: f.createdAt || Date.now()};
+        extra, notes: f.notes.trim(), createdAt: f.createdAt || Date.now()};
+      ITEMS.forEach(([k]) => { data[k] = !!f[k]; });
       const id = f.id || uid();
       state.serviceForm = null;
       put("services", id, data);
@@ -364,7 +427,7 @@ textarea{min-height:84px;resize:vertical}
     }
     else if (act === "edit-service") {
       const s = state.services[b.dataset.id];
-      state.serviceForm = {id: b.dataset.id, ...s, km: s.km ?? "", dueKm: s.dueKm ?? "", dueDate: s.dueDate || ""};
+      state.serviceForm = {id: b.dataset.id, ...s, km: s.km ?? "", dueKm: s.dueKm ?? "", dueDate: s.dueDate || "", extra: [...(s.extra || [])], newExtra: ""};
       render(); $("svcForm")?.scrollIntoView({block:"start"});
     }
     else if (act === "ask-del-service") { state.confirm = "svc:" + b.dataset.id; render(); }
@@ -373,6 +436,8 @@ textarea{min-height:84px;resize:vertical}
   });
   // keep typed form values across re-renders triggered by live updates
   document.addEventListener("input", e => { if (e.target.closest("#svcForm")) readServiceForm(); });
+  document.addEventListener("change", e => { if (e.target.closest("#svcForm")) readServiceForm(); });
+  document.addEventListener("toggle", e => { if (e.target.id === "carDetails") state.detailsOpen = e.target.open; }, true);
 
   function remember(){ try { localStorage.setItem("csl-selected", state.selected || ""); } catch {} }
   let tt; function toast(msg){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(()=>t.classList.remove("show"), 2200); }
